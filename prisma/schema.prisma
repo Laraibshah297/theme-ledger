@@ -1,0 +1,174 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// Shopify OAuth session storage
+model Session {
+  id            String    @id
+  shop          String
+  state         String
+  isOnline      Boolean   @default(false)
+  scope         String?
+  expires       DateTime?
+  accessToken   String
+  userId        BigInt?
+  firstName     String?
+  lastName      String?
+  email         String?
+  accountOwner  Boolean   @default(false)
+  locale        String?
+  collaborator  Boolean?  @default(false)
+  emailVerified Boolean?  @default(false)
+}
+
+/// Connected Shopify merchant store
+model Shop {
+  id                String            @id @default(cuid())
+  shopDomain        String            @unique
+  planTier          PlanTier          @default(FREE)
+  regressionMinDrop Int               @default(8) // Alert when mobile PSI drops by >= N points
+  alertEmail        String?
+  installedAt       DateTime          @default(now())
+  uninstalledAt     DateTime?
+  updatedAt         DateTime          @updatedAt
+
+  scans             ThemeScan[]
+  pageSpeedRuns     PageSpeedRun[]
+  appCosts          AppCostEntry[]
+  cleanupJobs       CleanupJob[]
+  regressionAlerts  RegressionAlert[]
+}
+
+enum PlanTier {
+  FREE
+  MONITORING
+  AGENCY
+}
+
+enum FindingConfidence {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum CleanupStatus {
+  PREVIEWED
+  APPLIED
+  ROLLED_BACK
+  FAILED
+}
+
+/// A point-in-time residue scan of a Shopify theme (read-only)
+model ThemeScan {
+  id            String        @id @default(cuid())
+  shopId        String
+  shop          Shop          @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  themeId       String
+  themeName     String
+  themeRole     String        // "main" | "unpublished" | "demo"
+  filesScanned  Int
+  findingsCount Int
+  createdAt     DateTime      @default(now())
+
+  findings      ScanFinding[]
+  cleanupJobs   CleanupJob[]
+
+  @@index([shopId, createdAt])
+}
+
+/// Evidence-backed residue finding from a ThemeScan
+model ScanFinding {
+  id               String            @id @default(cuid())
+  scanId           String
+  scan             ThemeScan         @relation(fields: [scanId], references: [id], onDelete: Cascade)
+  signatureId      String
+  appName          String
+  appCategory      String
+  confidence       FindingConfidence
+  filePath         String
+  lineNumber       Int
+  endLineNumber    Int
+  matchedSignature String
+  codeSnippet      String
+  reason           String
+  isOrphanedFile   Boolean           @default(false)
+  safeToAutoRemove Boolean           @default(false)
+
+  @@index([scanId])
+}
+
+/// Phase 2: Mobile PageSpeed Insights run with per-app script attribution
+model PageSpeedRun {
+  id                 String   @id @default(cuid())
+  shopId             String
+  shop               Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  url                String
+  strategy           String   @default("mobile")
+  performanceScore   Int      // 0-100
+  lcpMs              Int
+  tbtMs              Int
+  clsScore           Float
+  totalScriptBytes   Int
+  scriptAttribution  Json     // Per-app domain weight & blocking time breakdown
+  label              String?  // e.g. "before_cleanup" | "after_cleanup" | "scheduled"
+  createdAt          DateTime @default(now())
+
+  @@index([shopId, createdAt])
+}
+
+/// Phase 3: Duplicate-theme cleanup job with byte-identical rollback snapshots
+model CleanupJob {
+  id                String        @id @default(cuid())
+  shopId            String
+  shop              Shop          @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  scanId            String
+  scan              ThemeScan     @relation(fields: [scanId], references: [id], onDelete: Cascade)
+  sourceThemeId     String
+  duplicateThemeId  String        // NEVER equal to live/source themeId
+  status            CleanupStatus @default(PREVIEWED)
+  diffSummary       Json
+  rollbackSnapshots Json          // Map<filePath, originalRawContent> for byte-identical restore
+  appliedAt         DateTime?
+  rolledBackAt      DateTime?
+  createdAt         DateTime      @default(now())
+
+  @@index([shopId, createdAt])
+}
+
+/// Phase 4: Merchant-entered or imported monthly app cost & attributed ROI ledger
+model AppCostEntry {
+  id                   String   @id @default(cuid())
+  shopId               String
+  shop                 Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  appName              String
+  appSlug              String
+  monthlyCostCents     Int
+  attributedRevCents   Int?
+  attributionConfidence FindingConfidence @default(LOW)
+  notes                String?
+  isActive             Boolean  @default(true)
+  updatedAt            DateTime @updatedAt
+  createdAt            DateTime @default(now())
+
+  @@unique([shopId, appSlug])
+}
+
+/// Phase 5: Performance regression alert
+model RegressionAlert {
+  id             String   @id @default(cuid())
+  shopId         String
+  shop           Shop     @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  previousScore  Int
+  currentScore   Int
+  dropPoints     Int
+  suspectedApps  Json
+  acknowledgedAt DateTime?
+  createdAt      DateTime @default(now())
+
+  @@index([shopId, createdAt])
+}

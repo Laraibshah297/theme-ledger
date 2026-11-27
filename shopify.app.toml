@@ -1,0 +1,31 @@
+# ThemeLedger Shopify App Configuration
+# Link to a Partner org later via: shopify app config link
+
+client_id = "REPLACE_WITH_SHOPIFY_CLIENT_ID"
+name = "ThemeLedger"
+application_url = "https://themeledger.example.com"
+embedded = true
+
+[access_scopes]
+# Phase 1: read_themes only; Phase 3 adds write_themes strictly for duplicate themes (never live)
+scopes = "read_themes,write_themes"
+
+[auth]
+redirect_urls = [
+  "https://themeledger.example.com/auth/callback",
+  "https://themeledger.example.com/auth/shopify/callback"
+]
+
+[webhooks]
+api_version = "2025-04"
+
+  [[webhooks.subscriptions]]
+  compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
+  uri = "/webhooks/compliance"
+
+  [[webhooks.subscriptions]]
+  topics = ["app/uninstalled"]
+  uri = "/webhooks/app/uninstalled"
+
+[pos]
+embedded = false
